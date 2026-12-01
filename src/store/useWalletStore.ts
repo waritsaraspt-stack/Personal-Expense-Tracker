@@ -1,16 +1,16 @@
 import { create } from 'zustand';
-import { Category, TimeFilterMode, Transaction, Wallet } from '../types';
+import { Category, TimeFilterMode, Transaction, Wallet, WalletType } from '../types';
 import {
-  fetchCategoriesByUser,
-  fetchTransactionsByWallet,
-  fetchWalletsByUser,
-  insertCategory,
-  insertTransaction,
-  insertWallet,
-  removeCategory,
-  removeTransaction,
-  updateCategoryInRepo
-} from '../data/walletRepository';
+  apiCreateCategory,
+  apiCreateTransaction,
+  apiCreateWallet,
+  apiDeleteCategory,
+  apiDeleteTransaction,
+  apiFetchCategories,
+  apiFetchTransactions,
+  apiFetchWallets,
+  apiUpdateCategory
+} from '../services/api';
 import {
   filterTransactionsByPeriod,
   getTodayIso,
@@ -85,14 +85,17 @@ function buildFilteredSlice(
 }
 
 interface WalletStoreState {
-  // User-level shared state (persists across wallet switches; never includes wallet balances)
+  // User-level shared state synced from Postgres
   wallets: Wallet[];
   categories: Category[];
+  isLoadingWallets: boolean;
+  hasLoadedWallets: boolean;
 
   // Isolated active wallet workspace state
   activeWalletId: number | null;
   activeTransactions: Transaction[];
   activeSummary: WalletSummary;
+  isLoadingTransactions: boolean;
 
   // Dashboard time period filter state (cached slices for Zustand v5 snapshot safety)
   timeFilterMode: TimeFilterMode;
@@ -104,9 +107,9 @@ interface WalletStoreState {
   isTxModalOpen: boolean;
   isCreateWalletModalOpen: boolean;
 
-  // Actions
-  loadUserWallets: (userId: string) => void;
-  selectWallet: (walletId: number) => boolean;
+  // Async Cloud Actions
+  loadUserWallets: () => Promise<void>;
+  selectWallet: (walletId: number) => Promise<boolean>;
   exitWallet: () => void;
   resetForAuthChange: () => void;
 
@@ -118,20 +121,29 @@ interface WalletStoreState {
   setTxModalOpen: (open: boolean) => void;
   setCreateWalletModalOpen: (open: boolean) => void;
 
-  createWallet: (walletData: Omit<Wallet, 'id'>) => Wallet;
+  createWallet: (walletData: {
+    name: string;
+    type: WalletType;
+    color: string;
+    icon: string;
+  }) => Promise<Wallet>;
+
   addTransaction: (
     txData: Omit<Transaction, 'id' | 'walletId' | 'createdAt'>
-  ) => Transaction | null;
-  deleteTransaction: (id: number) => void;
+  ) => Promise<Transaction | null>;
+  deleteTransaction: (id: number) => Promise<void>;
 
-  // User-level shared category actions (managed in /profile, usable in every wallet)
-  addCategory: (catData: Omit<Category, 'id'>) => Category;
+  addCategory: (catData: {
+    name: string;
+    type: 'Income' | 'Expense';
+    icon: string;
+    color: string;
+  }) => Promise<Category>;
   updateCategory: (
     id: number,
-    userId: string,
     updates: Partial<Pick<Category, 'name' | 'type' | 'color' | 'icon'>>
-  ) => Category | null;
-  deleteCategory: (id: number, userId: string) => boolean;
+  ) => Promise<Category | null>;
+  deleteCategory: (id: number) => Promise<boolean>;
 
   // Isolated selectors
   getActiveWallet: () => Wallet | null;
@@ -146,9 +158,12 @@ interface WalletStoreState {
 export const useWalletStore = create<WalletStoreState>((set, get) => ({
   wallets: [],
   categories: [],
+  isLoadingWallets: false,
+  hasLoadedWallets: false,
   activeWalletId: null,
   activeTransactions: EMPTY_TRANSACTIONS,
   activeSummary: EMPTY_SUMMARY,
+  isLoadingTransactions: false,
   timeFilterMode: 'month',
   selectedDate: getTodayIso(),
   filteredTransactions: EMPTY_TRANSACTIONS,
@@ -156,39 +171,69 @@ export const useWalletStore = create<WalletStoreState>((set, get) => ({
   isTxModalOpen: false,
   isCreateWalletModalOpen: false,
 
-  loadUserWallets: (userId) => {
-    const userWallets = fetchWalletsByUser(userId);
-    const userCategories = fetchCategoriesByUser(userId);
-    set({
-      wallets: userWallets,
-      categories: userCategories
-    });
+  loadUserWallets: async () => {
+    set({ isLoadingWallets: true });
+    try {
+      const [{ wallets }, { categories }] = await Promise.all([
+        apiFetchWallets(),
+        apiFetchCategories()
+      ]);
+      set({
+        wallets,
+        categories,
+        isLoadingWallets: false,
+        hasLoadedWallets: true
+      });
+    } catch (err) {
+      console.error('Failed to load user wallets/categories:', err);
+      set({ isLoadingWallets: false, hasLoadedWallets: true });
+    }
   },
 
-  selectWallet: (walletId) => {
+  selectWallet: async (walletId) => {
     const wallet = get().wallets.find((w) => w.id === walletId);
     if (!wallet) return false;
-    const scopedTransactions = fetchTransactionsByWallet(walletId);
+
     const defaultMode: TimeFilterMode = 'month';
     const today = getTodayIso();
-    const { filteredTransactions, filteredSummary } = buildFilteredSlice(
-      walletId,
-      scopedTransactions,
-      defaultMode,
-      today
-    );
 
     set({
       activeWalletId: walletId,
-      activeTransactions: scopedTransactions,
-      activeSummary: computeSummary(walletId, scopedTransactions),
+      activeTransactions: EMPTY_TRANSACTIONS,
+      activeSummary: EMPTY_SUMMARY,
       timeFilterMode: defaultMode,
       selectedDate: today,
-      filteredTransactions,
-      filteredSummary,
+      filteredTransactions: EMPTY_TRANSACTIONS,
+      filteredSummary: EMPTY_SUMMARY,
+      isLoadingTransactions: true,
       isTxModalOpen: false,
       isCreateWalletModalOpen: false
     });
+
+    try {
+      const { transactions } = await apiFetchTransactions(walletId);
+      // Guard against stale response if user exited or switched wallet
+      if (get().activeWalletId !== walletId) return true;
+
+      const { filteredTransactions, filteredSummary } = buildFilteredSlice(
+        walletId,
+        transactions,
+        defaultMode,
+        today
+      );
+
+      set({
+        activeTransactions: transactions,
+        activeSummary: computeSummary(walletId, transactions),
+        filteredTransactions,
+        filteredSummary,
+        isLoadingTransactions: false
+      });
+    } catch (err) {
+      console.error('Failed to load wallet transactions:', err);
+      set({ isLoadingTransactions: false });
+    }
+
     return true;
   },
 
@@ -199,6 +244,7 @@ export const useWalletStore = create<WalletStoreState>((set, get) => ({
       activeSummary: EMPTY_SUMMARY,
       filteredTransactions: EMPTY_TRANSACTIONS,
       filteredSummary: EMPTY_SUMMARY,
+      isLoadingTransactions: false,
       isTxModalOpen: false
     });
   },
@@ -207,9 +253,12 @@ export const useWalletStore = create<WalletStoreState>((set, get) => ({
     set({
       wallets: [],
       categories: [],
+      isLoadingWallets: false,
+      hasLoadedWallets: false,
       activeWalletId: null,
       activeTransactions: EMPTY_TRANSACTIONS,
       activeSummary: EMPTY_SUMMARY,
+      isLoadingTransactions: false,
       timeFilterMode: 'month',
       selectedDate: getTodayIso(),
       filteredTransactions: EMPTY_TRANSACTIONS,
@@ -285,25 +334,25 @@ export const useWalletStore = create<WalletStoreState>((set, get) => ({
   setTxModalOpen: (open) => set({ isTxModalOpen: open }),
   setCreateWalletModalOpen: (open) => set({ isCreateWalletModalOpen: open }),
 
-  createWallet: (walletData) => {
-    const created = insertWallet(walletData);
+  createWallet: async (walletData) => {
+    const { wallet } = await apiCreateWallet(walletData);
     set((state) => ({
-      wallets: [...state.wallets, created]
+      wallets: [...state.wallets, wallet]
     }));
-    return created;
+    return wallet;
   },
 
-  addTransaction: (txData) => {
+  addTransaction: async (txData) => {
     const { activeWalletId, timeFilterMode, selectedDate } = get();
     if (activeWalletId === null) return null;
 
-    const created = insertTransaction({
+    const { transaction } = await apiCreateTransaction({
       ...txData,
       walletId: activeWalletId
     });
 
     set((state) => {
-      const nextTransactions = [created, ...state.activeTransactions].sort((a, b) => {
+      const nextTransactions = [transaction, ...state.activeTransactions].sort((a, b) => {
         if (a.date !== b.date) return b.date.localeCompare(a.date);
         return b.createdAt.localeCompare(a.createdAt);
       });
@@ -320,60 +369,55 @@ export const useWalletStore = create<WalletStoreState>((set, get) => ({
         filteredSummary
       };
     });
-    return created;
+    return transaction;
   },
 
-  deleteTransaction: (id) => {
+  deleteTransaction: async (id) => {
     const { activeWalletId, timeFilterMode, selectedDate } = get();
     if (activeWalletId === null) return;
 
-    const deleted = removeTransaction(id, activeWalletId);
-    if (deleted) {
-      set((state) => {
-        const nextTransactions = state.activeTransactions.filter(
-          (t) => !(t.id === id && t.walletId === activeWalletId)
-        );
-        const { filteredTransactions, filteredSummary } = buildFilteredSlice(
-          activeWalletId,
-          nextTransactions,
-          timeFilterMode,
-          selectedDate
-        );
-        return {
-          activeTransactions: nextTransactions,
-          activeSummary: computeSummary(activeWalletId, nextTransactions),
-          filteredTransactions,
-          filteredSummary
-        };
-      });
-    }
+    await apiDeleteTransaction(id, activeWalletId);
+    set((state) => {
+      const nextTransactions = state.activeTransactions.filter(
+        (t) => !(t.id === id && t.walletId === activeWalletId)
+      );
+      const { filteredTransactions, filteredSummary } = buildFilteredSlice(
+        activeWalletId,
+        nextTransactions,
+        timeFilterMode,
+        selectedDate
+      );
+      return {
+        activeTransactions: nextTransactions,
+        activeSummary: computeSummary(activeWalletId, nextTransactions),
+        filteredTransactions,
+        filteredSummary
+      };
+    });
   },
 
-  addCategory: (catData) => {
-    const created = insertCategory(catData);
+  addCategory: async (catData) => {
+    const { category } = await apiCreateCategory(catData);
     set((state) => ({
-      categories: [...state.categories, created]
+      categories: [...state.categories, category]
     }));
-    return created;
+    return category;
   },
 
-  updateCategory: (id, userId, updates) => {
-    const updated = updateCategoryInRepo(id, userId, updates);
-    if (!updated) return null;
+  updateCategory: async (id, updates) => {
+    const { category } = await apiUpdateCategory(id, updates);
     set((state) => ({
-      categories: state.categories.map((c) => (c.id === id ? updated : c))
+      categories: state.categories.map((c) => (c.id === id ? category : c))
     }));
-    return updated;
+    return category;
   },
 
-  deleteCategory: (id, userId) => {
-    const deleted = removeCategory(id, userId);
-    if (deleted) {
-      set((state) => ({
-        categories: state.categories.filter((c) => !(c.id === id && c.userId === userId))
-      }));
-    }
-    return deleted;
+  deleteCategory: async (id) => {
+    await apiDeleteCategory(id);
+    set((state) => ({
+      categories: state.categories.filter((c) => c.id !== id)
+    }));
+    return true;
   },
 
   getActiveWallet: () => {

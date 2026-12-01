@@ -12,19 +12,21 @@ export const WalletSelectionPage: React.FC = () => {
   const { user } = useAuthStore();
   const {
     wallets,
+    isLoadingWallets,
+    hasLoadedWallets,
     loadUserWallets,
     selectWallet,
     setCreateWalletModalOpen
   } = useWalletStore();
 
   useEffect(() => {
-    if (user?.id) {
-      loadUserWallets(user.id);
+    if (user?.id && !hasLoadedWallets && !isLoadingWallets) {
+      void loadUserWallets();
     }
-  }, [user?.id, loadUserWallets]);
+  }, [user?.id, hasLoadedWallets, isLoadingWallets, loadUserWallets]);
 
-  const handleSelectWallet = (walletId: number) => {
-    const ok = selectWallet(walletId);
+  const handleSelectWallet = async (walletId: number) => {
+    const ok = await selectWallet(walletId);
     if (ok) {
       navigate('/dashboard');
     }
@@ -35,7 +37,11 @@ export const WalletSelectionPage: React.FC = () => {
       <HubHeader />
 
       <main className="wallet-hub-main">
-        {wallets.length === 0 ? (
+        {!hasLoadedWallets || isLoadingWallets ? (
+          <div style={{ padding: '64px 20px', textAlign: 'center', color: 'var(--text-muted)', fontWeight: 700 }}>
+            กำลังโหลดกระเป๋าเงินของคุณ...
+          </div>
+        ) : wallets.length === 0 ? (
           /* First-time User Onboarding Empty State */
           <section className="wallet-onboarding-wrap" aria-label="เริ่มต้นสร้างกระเป๋าเงินใบแรก">
             <div className="card-soft wallet-onboarding-card">
@@ -52,7 +58,7 @@ export const WalletSelectionPage: React.FC = () => {
                 ยินดีต้อนรับ, {user?.name || 'สมาชิกใหม่'}
               </h1>
               <p className="wallet-onboarding-desc">
-                เริ่มต้นจัดการรายรับ-รายจ่ายของคุณด้วยการสร้างกระเป๋าเงินใบแรก ระบบได้เตรียมหมวดหมู่พื้นฐาน 12 หมวดไว้ให้พร้อมใช้งานแล้ว
+                เริ่มต้นจัดการรายรับ-รายจ่ายของคุณด้วยการสร้างกระเป๋าเงินใบแรก ข้อมูลจะถูกซิงก์ขึ้นคลาวด์ให้ใช้งานได้ทุกอุปกรณ์
               </p>
 
               <button
@@ -85,7 +91,9 @@ export const WalletSelectionPage: React.FC = () => {
                 <WalletCard
                   key={wallet.id}
                   wallet={wallet}
-                  onSelect={handleSelectWallet}
+                  onSelect={(id) => {
+                    void handleSelectWallet(id);
+                  }}
                 />
               ))}
 

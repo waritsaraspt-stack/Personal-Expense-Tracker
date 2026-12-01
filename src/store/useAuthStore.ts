@@ -1,11 +1,13 @@
 import { create } from 'zustand';
 import { User } from '../types';
 import {
-  createRegisteredUser,
-  updateRegisteredUserProfile,
-  verifyUserCredentials
-} from '../data/authRepository';
-import { seedDefaultCategoriesForUser } from '../data/walletRepository';
+  ApiError,
+  apiGetMe,
+  apiLogin,
+  apiLogout,
+  apiRegister,
+  apiUpdateProfile
+} from '../services/api';
 import { useWalletStore } from './useWalletStore';
 
 export interface AuthActionResult {
@@ -17,48 +19,55 @@ export interface AuthActionResult {
 interface AuthState {
   user: User | null;
   isAuthenticated: boolean;
+  isHydrating: boolean;
+  hydrateSession: () => Promise<void>;
   login: (email: string, password: string) => Promise<AuthActionResult>;
   register: (name: string, email: string, password: string) => Promise<AuthActionResult>;
-  updateProfile: (updates: Partial<Pick<User, 'name' | 'avatar'>>) => void;
-  logout: () => void;
+  updateProfile: (updates: Partial<Pick<User, 'name' | 'avatar'>>) => Promise<AuthActionResult>;
+  logout: () => Promise<void>;
 }
 
-const AUTH_STORAGE_KEY = 'expense_tracker_auth';
+export const useAuthStore = create<AuthState>((set) => ({
+  user: null,
+  isAuthenticated: false,
+  isHydrating: true,
 
-const getStoredAuth = (): { user: User | null; isAuthenticated: boolean } => {
-  try {
-    const saved = localStorage.getItem(AUTH_STORAGE_KEY);
-    if (saved) {
-      const parsed = JSON.parse(saved) as { user?: User | null; isAuthenticated?: boolean };
-      if (parsed.isAuthenticated && parsed.user && parsed.user.id) {
-        return { user: parsed.user, isAuthenticated: true };
+  hydrateSession: async () => {
+    set({ isHydrating: true });
+    try {
+      const { user } = await apiGetMe();
+      if (user) {
+        set({ user, isAuthenticated: true, isHydrating: false });
+        await useWalletStore.getState().loadUserWallets();
+        return;
       }
+    } catch {
+      // treat network/unauth as signed out
     }
-  } catch {
-    // ignore corrupted storage
-  }
-  return { user: null, isAuthenticated: false };
-};
-
-export const useAuthStore = create<AuthState>((set, get) => ({
-  ...getStoredAuth(),
+    useWalletStore.getState().resetForAuthChange();
+    set({ user: null, isAuthenticated: false, isHydrating: false });
+  },
 
   login: async (email: string, password: string): Promise<AuthActionResult> => {
-    const result = await verifyUserCredentials(email, password);
-    if ('error' in result) {
-      return { ok: false, error: result.error, code: result.code };
+    try {
+      const { user } = await apiLogin({ email, password });
+
+      const walletStore = useWalletStore.getState();
+      walletStore.resetForAuthChange();
+      set({ user, isAuthenticated: true, isHydrating: false });
+      await walletStore.loadUserWallets();
+
+      return { ok: true };
+    } catch (err) {
+      if (err instanceof ApiError) {
+        const code =
+          err.code === 'NOT_FOUND' || err.code === 'WRONG_PASSWORD'
+            ? err.code
+            : undefined;
+        return { ok: false, error: err.message, code };
+      }
+      return { ok: false, error: 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่' };
     }
-
-    const authData = { user: result.user, isAuthenticated: true };
-    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(authData));
-
-    // Strictly isolate workspace & reset activeWalletId = null on every fresh login
-    const walletStore = useWalletStore.getState();
-    walletStore.resetForAuthChange();
-    walletStore.loadUserWallets(result.user.id);
-
-    set(authData);
-    return { ok: true };
   },
 
   register: async (
@@ -66,47 +75,45 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     email: string,
     password: string
   ): Promise<AuthActionResult> => {
-    const result = await createRegisteredUser({ name, email, password });
-    if ('error' in result) {
-      return { ok: false, error: result.error };
-    }
-
-    // Seed 12 system default categories specifically for this new userId
-    seedDefaultCategoriesForUser(result.user.id);
-
-    // Auto-login immediately into /wallets First-time Onboarding (wallets = [])
-    const authData = { user: result.user, isAuthenticated: true };
-    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(authData));
-
-    const walletStore = useWalletStore.getState();
-    walletStore.resetForAuthChange();
-    walletStore.loadUserWallets(result.user.id);
-
-    set(authData);
-    return { ok: true };
-  },
-
-  updateProfile: (updates) => {
-    const currentUser = get().user;
-    if (!currentUser) return;
-
-    const updatedUser: User = {
-      ...currentUser,
-      ...updates
-    };
-    const authData = { user: updatedUser, isAuthenticated: true };
     try {
-      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(authData));
-    } catch {
-      // ignore quota error
+      const { user } = await apiRegister({ name, email, password });
+
+      const walletStore = useWalletStore.getState();
+      walletStore.resetForAuthChange();
+      set({ user, isAuthenticated: true, isHydrating: false });
+      await walletStore.loadUserWallets();
+
+      return { ok: true };
+    } catch (err) {
+      if (err instanceof ApiError) {
+        return { ok: false, error: err.message };
+      }
+      return { ok: false, error: 'ไม่สามารถสร้างบัญชีได้ กรุณาลองใหม่อีกครั้ง' };
     }
-    updateRegisteredUserProfile(currentUser.id, updates);
-    set(authData);
   },
 
-  logout: () => {
-    localStorage.removeItem(AUTH_STORAGE_KEY);
+  updateProfile: async (
+    updates: Partial<Pick<User, 'name' | 'avatar'>>
+  ): Promise<AuthActionResult> => {
+    try {
+      const { user } = await apiUpdateProfile(updates);
+      set({ user, isAuthenticated: true });
+      return { ok: true };
+    } catch (err) {
+      if (err instanceof ApiError) {
+        return { ok: false, error: err.message };
+      }
+      return { ok: false, error: 'ไม่สามารถบันทึกโปรไฟล์ได้' };
+    }
+  },
+
+  logout: async () => {
+    try {
+      await apiLogout();
+    } catch {
+      // ignore network error on logout and clear local client state anyway
+    }
     useWalletStore.getState().resetForAuthChange();
-    set({ user: null, isAuthenticated: false });
+    set({ user: null, isAuthenticated: false, isHydrating: false });
   }
 }));

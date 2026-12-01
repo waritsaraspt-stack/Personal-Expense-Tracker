@@ -33,23 +33,23 @@ export const ProfileCategoriesSection: React.FC = () => {
     setIsModalOpen(true);
   };
 
-  const handleSaveCategory = (data: {
+  const handleSaveCategory = async (data: {
     name: string;
     type: TransactionType;
     icon: string;
     color: string;
   }) => {
     if (!user?.id) return;
-    if (editingCategory) {
-      updateCategory(editingCategory.id, user.id, data);
-    } else {
-      addCategory({
-        userId: user.id,
-        ...data,
-        isSystem: false
-      });
+    try {
+      if (editingCategory) {
+        await updateCategory(editingCategory.id, data);
+      } else {
+        await addCategory(data);
+      }
+      setActiveTab(data.type);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'ไม่สามารถบันทึกหมวดหมู่ได้');
     }
-    setActiveTab(data.type);
   };
 
   return (
@@ -142,7 +142,7 @@ export const ProfileCategoriesSection: React.FC = () => {
                       type="button"
                       className="tx-mobile-confirm-yes"
                       onClick={() => {
-                        if (user?.id) deleteCategory(cat.id, user.id);
+                        void deleteCategory(cat.id);
                         setConfirmDeleteId(null);
                       }}
                     >

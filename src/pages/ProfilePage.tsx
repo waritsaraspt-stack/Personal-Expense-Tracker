@@ -50,18 +50,21 @@ export const ProfilePage: React.FC = () => {
 
   const { user, updateProfile, logout } = useAuthStore();
   const activeWalletId = useWalletStore((s) => s.activeWalletId);
+  const hasLoadedWallets = useWalletStore((s) => s.hasLoadedWallets);
   const loadUserWallets = useWalletStore((s) => s.loadUserWallets);
   const { themeMode, setThemeMode } = useThemeStore();
 
   const [displayName, setDisplayName] = useState(user?.name || '');
   const [avatar, setAvatar] = useState(user?.avatar || PRESET_AVATARS[0]);
+  const [savingProfile, setSavingProfile] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [profileError, setProfileError] = useState('');
 
   useEffect(() => {
-    if (user?.id) {
-      loadUserWallets(user.id);
+    if (user?.id && !hasLoadedWallets) {
+      void loadUserWallets();
     }
-  }, [user?.id, loadUserWallets]);
+  }, [user?.id, hasLoadedWallets, loadUserWallets]);
 
   useEffect(() => {
     if (user) {
@@ -89,19 +92,26 @@ export const ProfilePage: React.FC = () => {
     }
   };
 
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!displayName.trim()) return;
-    updateProfile({
+    if (!displayName.trim() || savingProfile) return;
+    setSavingProfile(true);
+    setProfileError('');
+    const res = await updateProfile({
       name: displayName.trim(),
       avatar
     });
+    setSavingProfile(false);
+    if (!res.ok) {
+      setProfileError(res.error || 'ไม่สามารถบันทึกโปรไฟล์ได้');
+      return;
+    }
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 2400);
   };
 
-  const handleLogout = () => {
-    logout();
+  const handleLogout = async () => {
+    await logout();
     navigate('/login', { replace: true });
   };
 
@@ -232,15 +242,20 @@ export const ProfilePage: React.FC = () => {
             </div>
 
             <div className="profile-save-row">
+              {profileError && (
+                <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--expense-dark)' }}>
+                  {profileError}
+                </span>
+              )}
               {savedNotice && (
                 <span className="profile-saved-toast">
                   <Check size={15} />
                   <span>บันทึกการเปลี่ยนแปลงแล้ว</span>
                 </span>
               )}
-              <button type="submit" className="btn-primary-gradient">
+              <button type="submit" disabled={savingProfile} className="btn-primary-gradient">
                 <Check size={16} />
-                <span>บันทึกการเปลี่ยนแปลง</span>
+                <span>{savingProfile ? 'กำลังบันทึก...' : 'บันทึกการเปลี่ยนแปลง'}</span>
               </button>
             </div>
           </form>

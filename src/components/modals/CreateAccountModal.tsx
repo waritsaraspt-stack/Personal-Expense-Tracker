@@ -24,30 +24,41 @@ export const CreateAccountModal: React.FC = () => {
   const [type, setType] = useState<WalletType>('Cash');
   const [color, setColor] = useState('#6366f1');
   const [icon, setIcon] = useState('Wallet');
+  const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
   if (!isCreateWalletModalOpen) return null;
 
   const handleClose = () => {
+    if (saving) return;
+    setErrorMsg('');
     setCreateWalletModalOpen(false);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !user?.id) return;
+    if (!name.trim() || !user?.id || saving) return;
 
-    createWallet({
-      userId: user.id,
-      name: name.trim(),
-      type,
-      color,
-      icon
-    });
+    setSaving(true);
+    setErrorMsg('');
+    try {
+      await createWallet({
+        name: name.trim(),
+        type,
+        color,
+        icon
+      });
 
-    setName('');
-    setType('Cash');
-    setColor('#6366f1');
-    setIcon('Wallet');
-    setCreateWalletModalOpen(false);
+      setName('');
+      setType('Cash');
+      setColor('#6366f1');
+      setIcon('Wallet');
+      setCreateWalletModalOpen(false);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'ไม่สามารถสร้างกระเป๋าได้');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -56,7 +67,6 @@ export const CreateAccountModal: React.FC = () => {
         className="transaction-modal-card create-wallet-modal-card"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Mobile Bottom Sheet Handle */}
         <div className="modal-sheet-handle" aria-hidden="true" />
 
         <div className="modal-top-bar">
@@ -85,6 +95,12 @@ export const CreateAccountModal: React.FC = () => {
         </div>
 
         <form onSubmit={handleSubmit} className="modal-form-content">
+          {errorMsg && (
+            <div className="auth-error-banner" role="alert">
+              {errorMsg}
+            </div>
+          )}
+
           {/* Live Metadata Preview */}
           <div
             style={{
@@ -237,11 +253,13 @@ export const CreateAccountModal: React.FC = () => {
               type="button"
               className="btn-secondary-light modal-action-btn"
               onClick={handleClose}
+              disabled={saving}
             >
               ยกเลิก
             </button>
             <button
               type="submit"
+              disabled={saving}
               className="btn-primary-gradient modal-action-btn"
               style={{
                 background: color,
@@ -249,7 +267,7 @@ export const CreateAccountModal: React.FC = () => {
               }}
             >
               <Plus size={18} />
-              <span>สร้างกระเป๋าเงิน</span>
+              <span>{saving ? 'กำลังสร้าง...' : 'สร้างกระเป๋าเงิน'}</span>
             </button>
           </div>
         </form>

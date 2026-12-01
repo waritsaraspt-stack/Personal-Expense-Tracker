@@ -18,38 +18,52 @@ export const TransactionModal: React.FC = () => {
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Cash');
   const [description, setDescription] = useState<string>('');
   const [note, setNote] = useState<string>('');
+  const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
   if (!isTxModalOpen || !activeWallet) return null;
 
   const filteredCategories = categories.filter((c) => c.type === type);
 
   const handleClose = () => {
+    if (saving) return;
+    setErrorMsg('');
     setTxModalOpen(false);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
+
     const numAmount = parseFloat(amount);
     if (!numAmount || numAmount <= 0 || !categoryId || !description.trim()) {
-      alert('กรุณากรอกข้อมูลที่จำเป็นให้ครบถ้วน');
+      setErrorMsg('กรุณากรอกข้อมูลที่จำเป็นให้ครบถ้วน');
       return;
     }
 
-    addTransaction({
-      categoryId: Number(categoryId),
-      type,
-      amount: numAmount,
-      date,
-      paymentMethod,
-      description: description.trim(),
-      note: note.trim()
-    });
+    setSaving(true);
+    setErrorMsg('');
+    try {
+      await addTransaction({
+        categoryId: Number(categoryId),
+        type,
+        amount: numAmount,
+        date,
+        paymentMethod,
+        description: description.trim(),
+        note: note.trim()
+      });
 
-    setAmount('');
-    setCategoryId(0);
-    setDescription('');
-    setNote('');
-    setTxModalOpen(false);
+      setAmount('');
+      setCategoryId(0);
+      setDescription('');
+      setNote('');
+      setTxModalOpen(false);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'ไม่สามารถบันทึกรายการได้');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const parsedAmount = parseFloat(amount) || 0;
@@ -57,10 +71,8 @@ export const TransactionModal: React.FC = () => {
   return (
     <div className="custom-modal-backdrop" onClick={handleClose}>
       <div className="transaction-modal-card" onClick={(e) => e.stopPropagation()}>
-        {/* Mobile Bottom Sheet Handle */}
         <div className="modal-sheet-handle" aria-hidden="true" />
 
-        {/* Modal Top Bar */}
         <div className="modal-top-bar">
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
             <div
@@ -152,15 +164,17 @@ export const TransactionModal: React.FC = () => {
           </span>
         </div>
 
-        {/* Form Body */}
         <form onSubmit={handleSubmit} className="modal-form-content">
+          {errorMsg && (
+            <div className="auth-error-banner" role="alert">
+              {errorMsg}
+            </div>
+          )}
+
           {/* Step 1: Type Selection */}
           <div style={{ marginBottom: '18px' }}>
             <label className="form-label-step">
-              <span
-                className="step-num"
-                style={{ backgroundColor: activeWallet.color }}
-              >
+              <span className="step-num" style={{ backgroundColor: activeWallet.color }}>
                 1
               </span>
               <span>
@@ -212,13 +226,10 @@ export const TransactionModal: React.FC = () => {
             </div>
           </div>
 
-          {/* Step 2: Category & Payment Method (Stacked on Mobile < 640px) */}
+          {/* Step 2: Category & Payment Method */}
           <div style={{ marginBottom: '18px' }}>
             <label className="form-label-step">
-              <span
-                className="step-num"
-                style={{ backgroundColor: activeWallet.color }}
-              >
+              <span className="step-num" style={{ backgroundColor: activeWallet.color }}>
                 2
               </span>
               <span>
@@ -259,13 +270,10 @@ export const TransactionModal: React.FC = () => {
             </div>
           </div>
 
-          {/* Step 3: Amount, Date, Description (Stacked on Mobile < 640px for keyboard/calendar UX) */}
+          {/* Step 3: Amount, Date, Description */}
           <div style={{ marginBottom: '18px' }}>
             <label className="form-label-step">
-              <span
-                className="step-num"
-                style={{ backgroundColor: activeWallet.color }}
-              >
+              <span className="step-num" style={{ backgroundColor: activeWallet.color }}>
                 3
               </span>
               <span>
@@ -370,17 +378,18 @@ export const TransactionModal: React.FC = () => {
             </span>
           </div>
 
-          {/* Modal Actions (Full-width 2-col on Mobile < 640px) */}
           <div className="modal-form-actions">
             <button
               type="button"
               className="btn-secondary-light modal-action-btn"
               onClick={handleClose}
+              disabled={saving}
             >
               ยกเลิก
             </button>
             <button
               type="submit"
+              disabled={saving}
               className="btn-primary-gradient modal-action-btn"
               style={{
                 background: activeWallet.color,
@@ -388,7 +397,7 @@ export const TransactionModal: React.FC = () => {
               }}
             >
               <CheckCircle2 size={18} />
-              <span>บันทึกรายการ</span>
+              <span>{saving ? 'กำลังบันทึก...' : 'บันทึกรายการ'}</span>
             </button>
           </div>
         </form>

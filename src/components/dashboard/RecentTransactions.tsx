@@ -8,6 +8,7 @@ import { formatPeriodLabel } from '../../utils/dateRange';
 export const RecentTransactions: React.FC = () => {
   const navigate = useNavigate();
   const filteredTransactions = useWalletStore((s) => s.filteredTransactions);
+  const isLoadingTransactions = useWalletStore((s) => s.isLoadingTransactions);
   const categories = useWalletStore((s) => s.categories);
   const activeWallet = useWalletStore((s) => s.getActiveWallet());
   const timeFilterMode = useWalletStore((s) => s.timeFilterMode);
@@ -40,7 +41,11 @@ export const RecentTransactions: React.FC = () => {
         </button>
       </div>
 
-      {transactions.length === 0 ? (
+      {isLoadingTransactions ? (
+        <div style={{ padding: '44px 24px', textAlign: 'center', color: 'var(--text-muted)', fontWeight: 700 }}>
+          กำลังโหลดรายการธุรกรรม...
+        </div>
+      ) : transactions.length === 0 ? (
         <div style={{ padding: '44px 24px', textAlign: 'center' }}>
           <div
             style={{

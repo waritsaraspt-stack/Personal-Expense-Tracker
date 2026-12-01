@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { Wallet } from 'lucide-react';
 import { useAuthStore } from './store/useAuthStore';
-import { useWalletStore } from './store/useWalletStore';
 import { AuthPage } from './pages/AuthPage';
 import {
   ProtectedAuthRoute,
@@ -15,14 +15,34 @@ import { DashboardPage } from './pages/DashboardPage';
 import { TransactionsPage } from './pages/TransactionsPage';
 
 export const App: React.FC = () => {
-  const { isAuthenticated, user } = useAuthStore();
-  const loadUserWallets = useWalletStore((s) => s.loadUserWallets);
+  const isHydrating = useAuthStore((s) => s.isHydrating);
+  const hydrateSession = useAuthStore((s) => s.hydrateSession);
 
   useEffect(() => {
-    if (isAuthenticated && user?.id) {
-      loadUserWallets(user.id);
-    }
-  }, [isAuthenticated, user?.id, loadUserWallets]);
+    void hydrateSession();
+  }, [hydrateSession]);
+
+  if (isHydrating) {
+    return (
+      <div
+        style={{
+          minHeight: '100dvh',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: '14px',
+          background: 'var(--bg-page)',
+          color: 'var(--text-muted)'
+        }}
+      >
+        <div className="brand-mark" style={{ width: '50px', height: '50px', borderRadius: '16px' }}>
+          <Wallet size={26} />
+        </div>
+        <div style={{ fontSize: '14px', fontWeight: 700 }}>กำลังเชื่อมต่อข้อมูลบัญชี...</div>
+      </div>
+    );
+  }
 
   return (
     <BrowserRouter>
